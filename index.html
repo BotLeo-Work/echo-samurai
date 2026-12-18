@@ -202,21 +202,32 @@
       .touch button.on { background: rgba(46, 230, 255, .45); border-color: #2ee6ff; }
       .touch button.atk { border-color: rgba(255, 94, 168, .65); }
       .touch button.atk.on { background: rgba(255, 46, 136, .45); border-color: #ff5ea8; }
-      @media (pointer: coarse) {
-        .touch { display: flex; }
-      }
-      body.touched .touch { display: flex; }
-      /* portrait phones: controls sit in the empty space below the arena */
-      @media (orientation: portrait) {
-        .touch {
-          position: fixed;
-          bottom: calc(16px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)));
+      .touch-bar { display: none; }
+      @media (any-pointer: coarse) {
+        body { overscroll-behavior: none; }
+        body > .hint { display: none; }
+        body:not(.panel-open) .touch-bar { display: flex; }
+        .touch { display: flex; gap: 4px; }
+        .touch button {
+          width: clamp(42px, 13vw, 58px);
+          height: clamp(44px, 13vw, 58px);
+          padding: 0;
         }
-        .touch.right { right: 10px; }
-        .touch.left { left: 10px; }
-        .touch { gap: 5px; }
-        .touch button { width: clamp(40px, 13vw, 61px); height: 54px; padding: 0; }
         .touch button small { font-size: 8px; letter-spacing: 0; }
+        .corner button { min-width: 44px; min-height: 44px; }
+      }
+      @media (orientation: portrait) and (any-pointer: coarse) {
+        body { padding-inline: 0; }
+        .stage, body:not(.panel-open) .stage { width: 100%; }
+        .objective { width: calc(100% - 16px); }
+        .touch-bar {
+          width: min(100%, 720px);
+          justify-content: space-between;
+          gap: 6px;
+          margin-top: 8px;
+          padding: 0 6px;
+        }
+        .touch { position: static; }
       }
       @media (max-width: 540px), (max-height: 460px) {
         .panel h2 { font-size: clamp(14px, 8.5cqh, 28px); }
@@ -230,33 +241,49 @@
         .corner button { min-width: 30px; padding: 3px; min-height: 24px; font-size: 9px; }
         #toast { font-size: 10px; bottom: 16%; white-space: normal; padding: 5px 8px; text-align: center; }
       }
-      @media (orientation: landscape) and (pointer: coarse) {
-        .touch { bottom: 4px; gap: 5px; }
-        .touch button { width: 45px; height: 44px; padding: 0; }
+      @media (orientation: landscape) and (any-pointer: coarse) {
+        body { padding: 0; }
+        .stage, body:not(.panel-open) .stage {
+          width: min(100vw, calc(100dvh * 16 / 9));
+          border: 0;
+        }
+        .touch-bar {
+          position: fixed;
+          inset: auto max(6px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
+          justify-content: space-between;
+          pointer-events: none;
+          z-index: 7;
+        }
+        .touch { position: static; pointer-events: auto; }
+        .touch button { width: 45px; height: 44px; }
+        .corner { right: max(4px, env(safe-area-inset-right)); top: max(4px, env(safe-area-inset-top)); }
+        .corner button { min-width: 44px; min-height: 44px; }
+        .objective {
+          position: fixed;
+          z-index: 4;
+          bottom: max(9px, env(safe-area-inset-bottom));
+          width: min(46vw, calc(100vw - 300px), 420px);
+          margin: 0;
+          padding: 4px 6px;
+          font-size: clamp(10px, 1.55vw, 14px);
+          pointer-events: none;
+        }
         #toast { bottom: 23%; }
+      }
+      @media (orientation: landscape) and (any-pointer: coarse) and (max-width: 520px) {
+        .objective { bottom: 56px; width: min(90vw, 420px); }
       }
     </style>
   </head>
   <body class="panel-open">
     <div class="stage" id="stage">
-      <canvas id="game" width="480" height="270" aria-label="Echo Samurai game canvas"></canvas>
+      <canvas id="game" tabindex="-1" width="480" height="270" aria-label="Echo Samurai game canvas"></canvas>
 
       <div class="corner">
         <button id="btnPause" type="button" aria-label="Pause">II</button>
         <button id="btnMute" type="button" aria-label="Toggle sound">SND</button>
         <button id="btnRestart" type="button" aria-label="Restart run">RST</button>
         <button id="btnBurst" type="button" aria-label="Paradox Burst" hidden>BURST</button>
-      </div>
-
-      <div class="touch left" aria-hidden="false">
-        <button id="tLeft" type="button" aria-label="Move left">&#9664;</button>
-        <button id="tRight" type="button" aria-label="Move right">&#9654;</button>
-      </div>
-      <div class="touch right">
-        <button id="tParry" type="button" aria-label="Parry">◇<small>PARRY</small></button>
-        <button id="tAtk" class="atk" type="button" aria-label="Slash">╱<small>SLASH</small></button>
-        <button id="tDash" type="button" aria-label="Dash">K<small>DASH</small></button>
-        <button id="tJump" type="button" aria-label="Jump">&#9650;<small>JUMP</small></button>
       </div>
 
       <div id="toast" role="status"></div>
@@ -352,6 +379,18 @@
     </div>
 
     <p id="levelObjective" class="objective" role="status"></p>
+    <div class="touch-bar">
+      <div class="touch left" aria-hidden="false">
+        <button id="tLeft" type="button" aria-label="Move left">&#9664;</button>
+        <button id="tRight" type="button" aria-label="Move right">&#9654;</button>
+      </div>
+      <div class="touch right">
+        <button id="tParry" type="button" aria-label="Parry">◇<small>PARRY</small></button>
+        <button id="tAtk" class="atk" type="button" aria-label="Slash">╱<small>SLASH</small></button>
+        <button id="tDash" type="button" aria-label="Dash">K<small>DASH</small></button>
+        <button id="tJump" type="button" aria-label="Jump">&#9650;<small>JUMP</small></button>
+      </div>
+    </div>
     <p class="hint">
       <span class="kb"><b>&larr;&rarr;/AD</b> move &middot; <b>Space</b> jump &middot; <b>J/Z</b> slash &middot; <b>K/X</b> dash &middot; <b>L/C</b> parry &middot; <b>F</b> burst &middot; <b>T</b> skip loop &middot; <b>R</b> restart run &middot; <b>P</b> pause &middot; <b>M</b> mute</span>
       <span class="tc">Tip: landscape gives you the biggest arena. Your echoes replay exactly what you did &mdash; plan for them.</span>
@@ -387,7 +426,7 @@
         adPending = false;
         document.body.style.pointerEvents = '';
         if (master) master.gain.value = muted ? 0 : 0.5;
-        if (document.hidden || !document.hasFocus()) {
+        if (document.hidden) {
           action();
           if (state === 'playing' || state === 'rewind') {
             prevState = state;
@@ -398,6 +437,7 @@
           return;
         }
         action();
+        document.getElementById('game').focus({ preventScroll: true });
         pokiStarted = true;
         if (pokiReady && !pokiPlaying) {
           pokiPlaying = true;
