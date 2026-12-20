@@ -157,6 +157,20 @@
         font-size: clamp(8px, 3.45cqh, 15px); letter-spacing: .06em;
       }
       .shop-card .btn:disabled { background: #27293d; color: #c0c6db; box-shadow: none; cursor: default; }
+      #panelRoster { overflow-y: auto; justify-content: safe center; }
+      #panelRoster .chapter-select { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .roster-card {
+        display: grid; grid-template-columns: auto minmax(0, 1fr);
+        align-items: center; width: min(100%, 440px); gap: 2cqw; margin-top: 1.5cqh;
+      }
+      #fighterPreview { width: clamp(40px, 16cqw, 80px); height: auto; image-rendering: pixelated; }
+      #panelRoster .btnrow { gap: 6px; }
+      #panelRoster .btn, #btnRoster {
+        font-size: clamp(9px, 3.6cqh, 15px); padding: 4px 8px; letter-spacing: .06em;
+      }
+      #panelRoster .btn { min-height: clamp(24px, 10cqh, 44px); }
+      #panelRoster .btn:disabled { opacity: .55; cursor: default; }
+      #panelTitle .btnrow { gap: 6px; }
       #panelWin .stats { margin: 3px 0 0; }
       #panelWin .controls { margin-bottom: 0; }
       #panelWin .rank { font-size: clamp(36px, 26cqh, 112px); }
@@ -298,6 +312,7 @@
           <button class="btn" id="btnStart" type="button">PLAY</button>
           <button class="btn ghost" id="btnLevels" type="button">LEVELS</button>
           <button class="btn ghost" id="btnTitleShop" type="button">SHOP</button>
+          <button class="btn ghost" id="btnRoster" type="button">FIGHTERS</button>
         </div>
         <p class="controls">
           <span class="kb"><b>&larr;&rarr;</b> / <b>A D</b> move &middot; <b>Space</b> jump &middot; <b>J/Z</b> slash &middot; <b>K/X</b> dash &middot; <b>R</b> restart</span>
@@ -319,6 +334,25 @@
         <div class="btnrow">
           <button class="btn ghost" id="btnLevelsBack" type="button">BACK</button>
           <button class="btn ghost" id="btnLevelShop" type="button">SHOP</button>
+        </div>
+      </section>
+
+      <section class="panel" id="panelRoster" aria-labelledby="rosterTitle">
+        <h2 id="rosterTitle">FIGHTERS</h2>
+        <p id="rosterBalance" class="coin-summary" role="status"></p>
+        <div class="chapter-select" id="fighterTabs" role="group" aria-label="Fighters"></div>
+        <article class="shop-card roster-card">
+          <canvas id="fighterPreview" width="56" height="46" aria-hidden="true"></canvas>
+          <div>
+            <h3 id="fighterName"></h3>
+            <p id="fighterAbility"></p>
+            <p id="fighterStatus" class="shop-note" role="status"></p>
+          </div>
+        </article>
+        <div class="btnrow">
+          <button class="btn ghost" id="btnRosterBack" type="button">BACK</button>
+          <button class="btn ghost" id="btnFighterSkin" type="button"></button>
+          <button class="btn" id="btnEquipFighter" type="button"></button>
         </div>
       </section>
 
@@ -534,9 +568,10 @@
       else if (e.code === 'KeyP' || e.code === 'Escape') {
         if (state === 'levels') showTitle();
         else if (state === 'shop') closeShop();
+        else if (state === 'roster') closeRoster();
         else togglePause();
       } else if (e.code === 'KeyR') {
-        if (state !== 'title' && state !== 'levels' && state !== 'shop') restartRun();
+        if (state !== 'title' && state !== 'levels' && state !== 'shop' && state !== 'roster') restartRun();
       } else if (e.code === 'KeyT' && state === 'playing') {
         endLoop();
       } else if (e.code === 'Enter' || e.code === 'Space') {
@@ -959,14 +994,27 @@
       { id: 'mirrorCharm', label: 'Mirror Charm', unlock: chapters[4].first, cost: 225,
         button: 'buyMirrorCharm', note: 'mirrorCharmNote' }
     ];
+    var fighters = {
+      samurai: { label: 'Samurai', ability: 'Standard dash and katana reach.',
+        cost: 0, dashCooldown: 36, reachBonus: 0,
+        outfits: ['Indigo', 'Crimson Blossom'] },
+      ninja: { label: 'Ninja', ability: 'Dash cooldown is one third shorter.',
+        cost: 50, unlock: chapters[0].first, dashCooldown: 24, reachBonus: 0,
+        outfits: ['Midnight', 'Jade Shadow'] },
+      knight: { label: 'British Knight', ability: 'Longsword reaches farther on every swing.',
+        cost: 100, unlock: chapters[1].first, dashCooldown: 36, reachBonus: 8,
+        outfits: ['Silverguard', 'Black & Gold'] }
+    };
     var progress = readProgress();
+    var previewFighter = progress.fighter, previewOutfit = progress.outfit;
     var ranks = progress.ranks;
 
     function isRank(rank) {
       return typeof rank === 'string' && rank.length === 1 && rankOrder.includes(rank);
     }
     function readProgress() {
-      var result = { ranks: {}, coins: 0, defeats: 0, owned: {} };
+      var result = { ranks: {}, coins: 0, defeats: 0, owned: {},
+        recruits: {}, fighter: 'samurai', outfit: 0 };
       try {
         var saved = JSON.parse(localStorage.getItem(saveKey));
         var legacyRanks = saved ? null : JSON.parse(localStorage.getItem('echo-samurai.dojo.v1'));
@@ -980,6 +1028,14 @@
           items.forEach(function (item) {
             if (saved.owned && saved.owned[item.id] === true) result.owned[item.id] = true;
           });
+          Object.keys(fighters).forEach(function (id) {
+            if (saved.recruits && saved.recruits[id] === true) result.recruits[id] = true;
+          });
+          if (saved.fighter === 'samurai' ||
+              Object.prototype.hasOwnProperty.call(result.recruits, saved.fighter)) {
+            result.fighter = saved.fighter;
+            if (saved.outfit === 1) result.outfit = 1;
+          }
         } else if (legacyRanks) {
           // Old campaign clears count toward the new shop once.
           result.coins = Object.keys(result.ranks).length * CLEAR_COINS;
@@ -1124,8 +1180,9 @@
         length: 0
       };
     }
-    function makeActor() {
+    function makeActor(fighterId, outfit) {
       return {
+        fighterId: fighterId || 'samurai', outfit: outfit || 0,
         x: SPAWN.x, y: SPAWN.y, w: 10, h: 22, vx: 0, vy: 0, face: 1,
         grounded: true, support: null, coyote: 0, jbuf: 0, cut: false,
         airJump: chapter.theme !== 'dojo', wallSlide: 0, wallKick: 0, kickDir: 0,
@@ -1139,7 +1196,7 @@
     }
     function resetActor(a) {
       var t = a.tape;
-      var fresh = makeActor();
+      var fresh = makeActor(a.fighterId, a.outfit);
       for (var k in fresh) a[k] = fresh[k];
       a.tape = t;
     }
@@ -1250,8 +1307,11 @@
       a.comboBuf = 0;
       if (isPlayer) sfx.slash(); else if (a.kind === 'future') sfx.enemySlash(); else sfx.echoSlash();
     }
+    function slashReach(a) {
+      return (a.combo === 3 ? 34 : 28) + fighters[a.fighterId].reachBonus;
+    }
     function slashRect(a) {
-      var reach = a.combo === 3 ? 34 : 28;
+      var reach = slashReach(a);
       return {
         x: a.face > 0 ? a.x + a.w - 3 : a.x - reach + 3,
         y: a.y - 6, w: reach, h: a.combo === 3 ? 36 : 32
@@ -1305,7 +1365,7 @@
         a.face = a.dashDir;
         a.vy = 0;
         if (!a.grounded) a.airDash = false;
-        a.dashCd = 36;
+        a.dashCd = fighters[a.fighterId].dashCooldown;
         a.slashPhase = 0; a.combo = 0;
         if (isPlayer) sfx.dash();
       }
@@ -1954,6 +2014,7 @@
     function showTitle() {
       state = 'title';
       loadLevel(0);
+      player = makeActor(progress.fighter, progress.outfit);
       fight = null;
       echoes = [];
       resetLoop(3);
@@ -1984,6 +2045,57 @@
       });
       showPanel('panelLevels');
       document.getElementById(selected.tab).focus({ preventScroll: true });
+    }
+    function renderRoster() {
+      var fighter = fighters[previewFighter];
+      var owned = !fighter.cost || progress.recruits[previewFighter];
+      var unlocked = owned || isRank(ranks[fighter.unlock]);
+      var equipped = progress.fighter === previewFighter && progress.outfit === previewOutfit;
+      document.getElementById('rosterBalance').textContent = progress.coins + ' coins';
+      document.getElementById('fighterName').textContent = fighter.label;
+      document.getElementById('fighterAbility').textContent = fighter.ability;
+      document.getElementById('fighterStatus').textContent = equipped ? 'Equipped' : owned ? 'Recruited'
+        : !unlocked ? 'Clear ' + campaign[fighter.unlock].name
+        : progress.coins < fighter.cost ? (fighter.cost - progress.coins) + ' more coins needed' : '';
+      document.getElementById('btnFighterSkin').textContent = 'OUTFIT · ' + fighter.outfits[previewOutfit];
+      var equip = document.getElementById('btnEquipFighter');
+      equip.textContent = equipped ? 'EQUIPPED' : owned ? 'EQUIP' : 'RECRUIT · ' + fighter.cost;
+      equip.disabled = equipped || !unlocked || !owned && progress.coins < fighter.cost;
+      document.querySelectorAll('#fighterTabs button').forEach(function (button) {
+        button.setAttribute('aria-pressed', button.dataset.fighter === previewFighter);
+      });
+      var canvas = document.getElementById('fighterPreview');
+      var preview = canvas.getContext('2d');
+      preview.clearRect(0, 0, canvas.width, canvas.height);
+      var actor = makeActor(previewFighter, previewOutfit);
+      actor.x = 19; actor.y = 17;
+      drawSamurai(actor, fighterPalette(actor), 1, preview);
+    }
+    function showRoster() {
+      state = 'roster';
+      previewFighter = progress.fighter;
+      previewOutfit = progress.outfit;
+      renderRoster();
+      showPanel('panelRoster');
+      document.querySelector('#fighterTabs [aria-pressed="true"]').focus();
+    }
+    function closeRoster() {
+      showTitle();
+      document.getElementById('btnRoster').focus();
+    }
+    function equipFighter() {
+      if (state !== 'roster') return;
+      var fighter = fighters[previewFighter];
+      if (fighter.cost && !progress.recruits[previewFighter]) {
+        if (!isRank(ranks[fighter.unlock]) || progress.coins < fighter.cost) return;
+        progress.coins -= fighter.cost;
+        progress.recruits[previewFighter] = true;
+      }
+      progress.fighter = previewFighter;
+      progress.outfit = previewOutfit;
+      saveProgress();
+      renderRoster();
+      document.getElementById('btnFighterSkin').focus();
     }
     function renderShop() {
       document.getElementById('shopEarn').textContent = 'First clears earn ' + CLEAR_COINS + ' coins.';
@@ -2041,6 +2153,7 @@
     function startRunNow(index) {
       audioInit();
       loadLevel(index);
+      player = makeActor(progress.fighter, progress.outfit);
       fight = level.boss ? makeFight() : null;
       defeatedThisAttempt.clear();
       itemCharges = Object.assign({}, progress.owned);
@@ -2067,7 +2180,7 @@
         return;
       }
       tape.length = loopTick;
-      var echo = makeActor();
+      var echo = makeActor(player.fighterId, player.outfit);
       echo.tape = tape;
       echoes.push(echo);
       if (echoes.length > MAX_ECHOES) {
@@ -2159,7 +2272,7 @@
       if (redFlash > 0) redFlash--;
       if (shake > 0) shake = Math.max(0, shake - 0.55);
 
-      if (state === 'title' || state === 'levels' || state === 'shop' || state === 'over' || state === 'win') {
+      if (state === 'title' || state === 'levels' || state === 'shop' || state === 'roster' || state === 'over' || state === 'win') {
         updateParticles();
         return;
       }
@@ -2234,6 +2347,19 @@
     /* ---------------- rendering ---------------- */
     var PAL_PLAYER = { gi: '#35419e', giDark: '#232c6e', hakama: '#1a2150', skin: '#f2c49b',
       hair: '#151022', accent: '#ff2e88', belt: '#ffb02e', blade: '#eaf6ff' };
+    var fighterPalettes = {
+      samurai: [PAL_PLAYER, outfitPalette('#9e3149', '#5a1f37', '#2d182c', '#ffc1ce')],
+      ninja: [outfitPalette('#343054', '#211d36', '#111224', '#b59cff'),
+        outfitPalette('#1b685a', '#17463d', '#132d29', '#91ffc4')],
+      knight: [outfitPalette('#92a5bd', '#445773', '#36435b', '#bd334d'),
+        outfitPalette('#545363', '#343343', '#242331', '#ffbc53')]
+    };
+    function outfitPalette(gi, shade, trousers, accent) {
+      return Object.assign({}, PAL_PLAYER, { gi: gi, giDark: shade, hakama: trousers, accent: accent });
+    }
+    function fighterPalette(actor) {
+      return fighterPalettes[actor.fighterId][actor.outfit];
+    }
     var PAL_ECHO = { gi: '#1b9fd8', giDark: '#0f6f9e', hakama: '#0b4a73', skin: '#bdf3ff',
       hair: '#37e0ff', accent: '#2ee6ff', belt: '#bdf3ff', blade: '#d8fbff' };
     var PAL_RONIN = { gi: '#7a2436', giDark: '#521827', hakama: '#33121f', skin: '#e8b48c',
@@ -2943,7 +3069,9 @@
       return 0.85 + Math.sin(animTick * 0.05) * 0.05;
     }
 
-    function drawSamurai(a, pal, alpha) {
+    var actorContext = ctx;
+    function drawSamurai(a, pal, alpha, surface) {
+      var ctx = surface || actorContext;
       var cx = Math.round(a.x + a.w / 2), feet = Math.round(a.y + a.h);
       ctx.save();
       ctx.globalAlpha = alpha;
@@ -3009,7 +3137,29 @@
       ctx.fillRect(-7, -24 - tailWave, 4, 2);
       ctx.fillStyle = '#14101f';
       ctx.fillRect(2, -24, 2, 2);
-      /* arm + katana */
+      if (a.fighterId === 'ninja') {
+        ctx.fillStyle = pal.hair;
+        ctx.fillRect(-4, -31, 9, 4);
+        ctx.fillRect(-4, -24, 9, 3);
+        ctx.fillRect(-4, -27, 2, 5);
+        ctx.fillStyle = pal.skin;
+        ctx.fillRect(-1, -26, 6, 2);
+        ctx.fillStyle = '#14101f';
+        ctx.fillRect(3, -26, 1, 1);
+      } else if (a.fighterId === 'knight') {
+        ctx.fillStyle = pal.gi;
+        ctx.fillRect(-5, -31, 11, 10);
+        ctx.fillRect(-7, -21, 4, 5);
+        ctx.fillStyle = pal.giDark;
+        ctx.fillRect(-5, -26, 11, 5);
+        ctx.fillStyle = pal.blade;
+        ctx.fillRect(-3, -30, 7, 1);
+        ctx.fillStyle = '#14101f';
+        ctx.fillRect(0, -26, 6, 2);
+        ctx.fillStyle = pal.accent;
+        ctx.fillRect(-4, -34, 6, 3);
+      }
+      /* arm and blade */
       var ang = bladeAngle(a);
       var shX = 2, shY = -20;
       var handX = shX + Math.cos(ang + 0.25) * 5;
@@ -3027,7 +3177,8 @@
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(handX + Math.cos(ang) * 2, handY + Math.sin(ang) * 2);
-      ctx.lineTo(handX + Math.cos(ang) * 19, handY + Math.sin(ang) * 19);
+      var bladeLength = a.fighterId === 'knight' ? 25 : 19;
+      ctx.lineTo(handX + Math.cos(ang) * bladeLength, handY + Math.sin(ang) * bladeLength);
       ctx.stroke();
       ctx.fillStyle = pal.skin;
       ctx.fillRect(handX - 1, handY - 1, 3, 3);
@@ -3219,7 +3370,7 @@
           drawArc(a.x + 5, a.y + 10, a.face, burstT > 5 ? 23 : 64, '165,134,255', burstT > 5 ? 0.14 : 0.68);
         }
         if (a.slashPhase !== 2 || isEcho && loopTick > a.tape.length) continue;
-        drawArc(a.x + 5, a.y + 10, a.face, a.combo === 3 ? 34 : 28,
+        drawArc(a.x + 5, a.y + 10, a.face, slashReach(a),
           isEcho ? '46,230,255' : '255,94,168', isEcho ? 0.4 : 0.34);
       }
       for (var j = 0; j < enemies.length; j++) {
@@ -3271,7 +3422,7 @@
       ctx.closePath(); ctx.fill();
     }
     function drawHUD() {
-      if (state === 'title' || state === 'levels' || state === 'shop') return;
+      if (state === 'title' || state === 'levels' || state === 'shop' || state === 'roster') return;
       var i;
       for (i = 0; i < 3; i++) drawHeart(10 + i * 17, 9, i < player.hp);
       ctx.font = 'bold 9px "Courier New", monospace';
@@ -3400,7 +3551,7 @@
       if (state !== 'over') {
         var blink = player.invuln > 0 && player.dashT <= 0 &&
           Math.floor(animTick / 3) % 2 === 0;
-        drawSamurai(player, player.hurtT > 6 ? PAL_WHITE : PAL_PLAYER, blink ? 0.35 : 1);
+        drawSamurai(player, player.hurtT > 6 ? PAL_WHITE : fighterPalette(player), blink ? 0.35 : 1);
       }
       drawActiveArcs();
       drawParticles();
@@ -3431,7 +3582,7 @@
       }
       drawHUD();
 
-      if (bannerT > 0 && state !== 'shop') {
+      if (bannerT > 0 && state !== 'shop' && state !== 'roster') {
         var ba = bannerT > 75 ? (95 - bannerT) / 20 : clamp(bannerT / 30, 0, 1);
         ctx.globalAlpha = ba;
         ctx.font = 'bold 19px "Courier New", monospace';
@@ -3447,9 +3598,28 @@
 
     /* ---------------- boot + main loop ---------------- */
     loadLevel(0);
-    player = makeActor();
+    player = makeActor(progress.fighter, progress.outfit);
     resetLoop(3);
 
+    Object.keys(fighters).forEach(function (id) {
+      var button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.fighter = id;
+      button.textContent = fighters[id].label;
+      button.addEventListener('click', function () {
+        previewFighter = id;
+        previewOutfit = id === progress.fighter ? progress.outfit : 0;
+        renderRoster();
+      });
+      document.getElementById('fighterTabs').appendChild(button);
+    });
+    document.getElementById('btnRoster').addEventListener('click', showRoster);
+    document.getElementById('btnRosterBack').addEventListener('click', closeRoster);
+    document.getElementById('btnEquipFighter').addEventListener('click', equipFighter);
+    document.getElementById('btnFighterSkin').addEventListener('click', function () {
+      previewOutfit = 1 - previewOutfit;
+      renderRoster();
+    });
     document.getElementById('btnStart').addEventListener('click', playCampaign);
     document.getElementById('btnLevels').addEventListener('click', showLevels);
     document.getElementById('btnLevelsBack').addEventListener('click', showTitle);
