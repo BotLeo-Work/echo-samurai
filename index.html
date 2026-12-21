@@ -1009,7 +1009,7 @@
       samurai: { label: 'Samurai', ability: 'Standard dash and katana reach.',
         cost: 0, dashCooldown: 36, reachBonus: 0,
         outfits: ['Indigo', 'Crimson Blossom'] },
-      ninja: { label: 'Ninja', ability: 'Throws shuriken for half damage, moves faster, shorter dash cooldown.',
+      ninja: { label: 'Ninja', ability: 'Shuriken at range, kunai combo up close, faster move & dash.',
         cost: 50, unlock: chapters[0].first, dashCooldown: 24, reachBonus: 0,
         outfits: ['Midnight', 'Jade Shadow'] },
       knight: { label: 'British Knight', ability: 'Longsword reaches farther on every swing.',
@@ -1172,7 +1172,7 @@
     var prevState = 'playing';
     var player = null, echoes = [], enemies = [], arrows = [];
     var PARRY_WINDOW = 15, PARRY_COOLDOWN = 26, PARRY_BUFFER = 6;
-    var SHURIKEN_DAMAGE = 0.5, SHURIKEN_SPEED = 6, SHURIKEN_LIFE = 18;
+    var SHURIKEN_DAMAGE = 1, SHURIKEN_SPEED = 6, SHURIKEN_LIFE = 20;
     var tape, fight = null;
     var loopTick = 0, loopNum = 1, totalTicks = 0, damageTaken = 0;
     var platePressed = false, gateOpen = false, gateAnim = 0;
@@ -1325,7 +1325,14 @@
     function slashReach(a) {
       return (a.combo === 3 ? 34 : 28) + fighters[a.fighterId].reachBonus;
     }
+    function kunaiRect(a) {
+      return {
+        x: a.face > 0 ? a.x + a.w - 3 : a.x - 21,
+        y: a.y - 4, w: 24, h: 30
+      };
+    }
     function slashRect(a) {
+      if (a.fighterId === 'ninja') return kunaiRect(a);
       var reach = slashReach(a);
       return {
         x: a.face > 0 ? a.x + a.w - 3 : a.x - reach + 3,
@@ -1356,13 +1363,14 @@
       }
       /* slash state machine: windup -> active -> recover (combo chains) */
       if (a.slashPhase > 0) {
-        if (sP && a.fighterId !== 'ninja' && a.slashPhase >= 2 && a.combo < 3) a.comboBuf = 15;
+        var maxCombo = a.fighterId === 'ninja' ? 2 : 3;
+        if (sP && a.slashPhase >= 2 && a.combo < maxCombo) a.comboBuf = 15;
         else if (a.comboBuf > 0) a.comboBuf--;
         a.slashT--;
         if (a.slashT <= 0) {
           if (a.slashPhase === 1) { a.slashPhase = 2; a.slashT = a.combo === 3 ? 6 : 5; }
           else if (a.slashPhase === 2) { a.slashPhase = 3; a.slashT = a.combo === 3 ? 14 : 9; }
-          else if (a.comboBuf > 0 && a.combo < 3) startSlash(a, a.combo + 1, isPlayer);
+          else if (a.comboBuf > 0 && a.combo < maxCombo) startSlash(a, a.combo + 1, isPlayer);
           else { a.slashPhase = 0; a.combo = 0; }
         }
       } else if (sP && !a.dashT && !a.parryT) {
@@ -1844,8 +1852,8 @@
       sfx.parry();
     }
     function throwShuriken(actor, byEcho) {
-      arrows.push({ kind: 'shuriken', x: actor.x + (actor.face > 0 ? actor.w - 2 : -3),
-        y: actor.y + 8, w: 5, h: 5, vx: actor.face * SHURIKEN_SPEED,
+      arrows.push({ kind: 'shuriken', x: actor.x + (actor.face > 0 ? actor.w - 2 : -5),
+        y: actor.y + 7, w: 7, h: 7, vx: actor.face * SHURIKEN_SPEED,
         life: SHURIKEN_LIFE, friendly: true, byEcho: byEcho });
     }
     function parriesProjectile(actor, path) {
@@ -1859,6 +1867,20 @@
         if (shuriken && arrow.life-- <= 0) return false;
         var fromX = arrow.x;
         arrow.x += arrow.vx;
+        if (shuriken && !arrow.ricochet) {
+          var bestDist = 90, steer = 0;
+          for (var t = 0; t < enemies.length; t++) {
+            var target = enemies[t];
+            if (!target.alive) continue;
+            var dx = (target.x + target.w / 2 - (arrow.x + arrow.w / 2)) * Math.sign(arrow.vx);
+            var dy = (target.y + target.h / 2) - (arrow.y + arrow.h / 2);
+            if (dx > 0 && dx < bestDist && Math.abs(dy) <= 26) {
+              bestDist = dx;
+              steer = clamp(dy, -1.2, 1.2);
+            }
+          }
+          arrow.y += steer;
+        }
         if (arrow.x < -8 || arrow.x > W) return false;
         if (BARRIER && !platePressed && overlap(arrow, BARRIER)) return false;
         for (var beam = 0; beam < LASERS.length; beam++) {
@@ -1892,8 +1914,7 @@
             var a = i < 0 ? player : echoes[i];
             if (i >= 0 && loopTick >= a.tape.length) continue;
             var parries = parriesProjectile(a, path);
-            if (parries || (a.fighterId !== 'ninja' &&
-                           a.slashPhase === 2 && overlap(slashRect(a), path))) {
+            if (parries || (a.slashPhase === 2 && overlap(slashRect(a), path))) {
               arrow.friendly = true;
               arrow.byEcho = i >= 0;
               arrow.vx *= -1.4;
@@ -1957,10 +1978,33 @@
         if (i >= 0 && loopTick >= a.tape.length) continue;
         if (a.slashPhase !== 2) continue;
         if (a.fighterId === 'ninja') {
+          var kr = kunaiRect(a);
+          var hitClose = false;
+          for (var k = 0; k < enemies.length; k++) {
+            var ke = enemies[k];
+            if (ke.alive && overlap(kr, ke)) {
+              hitClose = true;
+              if (!ke.hitBy.has(a.slashId)) {
+                ke.hitBy.add(a.slashId);
+                damageEnemy(ke, a.face, 1, i >= 0);
+              }
+            }
+          }
           if (a.prevSlashPhase !== 2) {
-            throwShuriken(a, i >= 0);
-            if (i < 0) tape.strikes.push({ tick: loopTick, x: a.x + a.w / 2,
-              y: a.y + 10, face: a.face, projectile: true });
+            if (!hitClose) {
+              throwShuriken(a, i >= 0);
+              if (i < 0) tape.strikes.push({ tick: loopTick, x: a.x + a.w / 2,
+                y: a.y + 10, face: a.face, projectile: true });
+            } else if (i < 0) {
+              tape.strikes.push({ tick: loopTick, x: a.x + a.w / 2,
+                y: a.y + 10, face: a.face, reach: kr.w, rect: kr });
+            }
+          }
+          if (i >= 0 && hitClose && a.blockedSlashId !== a.slashId && overlap(kr, player)) {
+            if (player.parryT) {
+              a.blockedSlashId = a.slashId;
+              parryImpact(player, null);
+            } else hurtPlayer('echo', a.x + a.w / 2);
           }
           continue;
         }
@@ -3458,8 +3502,8 @@
         if (isEcho && burstT > 0) {
           drawArc(a.x + 5, a.y + 10, a.face, burstT > 5 ? 23 : 64, '165,134,255', burstT > 5 ? 0.14 : 0.68);
         }
-        if (a.fighterId === 'ninja' || a.slashPhase !== 2 || isEcho && loopTick > a.tape.length) continue;
-        drawArc(a.x + 5, a.y + 10, a.face, slashReach(a),
+        if (a.slashPhase !== 2 || isEcho && loopTick > a.tape.length) continue;
+        drawArc(a.x + 5, a.y + 10, a.face, a.fighterId === 'ninja' ? 20 : slashReach(a),
           isEcho ? '46,230,255' : '255,94,168', isEcho ? 0.4 : 0.34);
       }
       for (var j = 0; j < enemies.length; j++) {
