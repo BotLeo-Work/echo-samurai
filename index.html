@@ -506,11 +506,13 @@
 
     /* ---------------- input ---------------- */
     var keys = {};
-    var touchBits = 0, touchPressed = 0, pendingBurst = false;
-    var gamepadMenuHeld = false;
+    var touchBits = 0, touchPressed = 0, pendingBurst = false, pendingParry = false;
+    var gamepadMenuHeld = false, gamepadParryHeld = false;
     function readInput() {
       var b = touchBits | touchPressed;
       touchPressed = 0;
+      if (pendingParry) b |= B_PARRY;
+      pendingParry = false;
       if (pendingBurst) b |= B_BURST;
       pendingBurst = false;
       if (keys.ArrowLeft || keys.KeyA) b |= B_LEFT;
@@ -541,8 +543,15 @@
         if (pressed(0)) gamepadBits |= B_JUMP;
         if (pressed(2)) gamepadBits |= B_SLASH;
         if (pressed(1)) gamepadBits |= B_DASH;
-        if (pressed(3)) gamepadBits |= B_PARRY;
+        var padParry = !!pressed(3);
+        if (padParry) {
+          gamepadBits |= B_PARRY;
+          if (!gamepadParryHeld && (state === 'playing' || state === 'rewind')) pendingParry = true;
+        }
+        gamepadParryHeld = padParry;
         if (pressed(5)) gamepadBits |= B_BURST;
+      } else {
+        gamepadParryHeld = false;
       }
       var menu = !!(pad && pressed(9));
       if (menu && !gamepadMenuHeld && !document.hidden && document.hasFocus()) {
@@ -563,6 +572,7 @@
       if (GAME_KEYS.indexOf(e.code) >= 0 && inRun) e.preventDefault();
       if (e.repeat) return;
       keys[e.code] = true;
+      if (inRun && (e.code === 'KeyL' || e.code === 'KeyC')) pendingParry = true;
       audioInit();
       if (e.code === 'KeyM') toggleMute();
       else if (e.code === 'KeyP' || e.code === 'Escape') {
@@ -622,6 +632,7 @@
     bindTouch('tParry', B_PARRY);
     document.getElementById('stage').addEventListener('contextmenu', function (e) { e.preventDefault(); });
     function clearTouchOn() {
+      pendingParry = false;
       touchBits = 0; touchPressed = 0; pendingBurst = false;
       var els = document.querySelectorAll('.touch button');
       for (var i = 0; i < els.length; i++) els[i].clearPointers();
@@ -1160,6 +1171,7 @@
     var defeatedThisAttempt = new Set(), itemCharges = {};
     var prevState = 'playing';
     var player = null, echoes = [], enemies = [], arrows = [];
+    var PARRY_WINDOW = 15, PARRY_COOLDOWN = 26, PARRY_BUFFER = 6;
     var tape, fight = null;
     var loopTick = 0, loopNum = 1, totalTicks = 0, damageTaken = 0;
     var platePressed = false, gateOpen = false, gateAnim = 0;
@@ -1190,7 +1202,8 @@
         dashT: 0, dashDir: 1, dashCd: 0, airDash: true, dashing: false,
         slashPhase: 0, slashT: 0, combo: 0, comboBuf: 0, slashId: 0,
         prev: 0, runPhase: 0, landT: 0, hurtT: 0, hp: 3, invuln: 0,
-        parryT: 0, parryCd: 0, parryRewarded: false, nearMissId: 0, prevSlashPhase: 0,
+        parryT: 0, parryCd: 0, parryBuffer: 0, parryRewarded: false,
+        blockedSlashId: 0, nearMissId: 0, prevSlashPhase: 0,
         tape: null
       };
     }
@@ -1255,6 +1268,7 @@
       gateOpen = enemies.length === 0;
       gateAnim = gateOpen ? 1 : 0;
       hitStop = 0; burstT = 0; burstPending = false; afterimages = [];
+      pendingParry = false;
     }
 
     /* ---------------- particles (visual only, never simulated) ---------------- */
@@ -1328,10 +1342,14 @@
 
       if (a.parryT > 0) a.parryT--;
       if (a.parryCd > 0) a.parryCd--;
-      if ((bits & B_PARRY) && !(a.prev & B_PARRY) && !a.parryCd && !a.dashT) {
-        a.parryT = 9;
+      if ((bits & B_PARRY) && !(a.prev & B_PARRY)) a.parryBuffer = PARRY_BUFFER;
+      else if (a.parryBuffer > 0) a.parryBuffer--;
+      var parryStarted = a.parryBuffer > 0 && !a.parryCd && !a.dashT;
+      if (parryStarted) {
+        a.parryT = PARRY_WINDOW;
         a.parryRewarded = false;
-        a.parryCd = 34;
+        a.parryCd = PARRY_COOLDOWN;
+        a.parryBuffer = 0;
         a.slashPhase = 0;
         a.combo = 0;
       }
@@ -1357,7 +1375,7 @@
 
       /* dash */
       if (a.dashCd > 0) a.dashCd--;
-      if (dP && a.dashT <= 0 && a.dashCd <= 0 && (a.grounded || a.airDash)) {
+      if (dP && !parryStarted && a.dashT <= 0 && a.dashCd <= 0 && (a.grounded || a.airDash)) {
         a.dashT = 11;
         a.wallKick = 0;
         a.parryT = 0;
@@ -1745,7 +1763,7 @@
     }
     function damageEnemy(e, face, damage, byEcho) {
       var future = e.kind === 'future';
-      if (future && e.parryT > 0 && e.face === -face && damage === 1) {
+      if (future && e.parryT > 0 && e.face === -face && damage <= 1) {
         parryImpact(e, null);
         return;
       }
@@ -1812,6 +1830,7 @@
     function parryImpact(target, attacker) {
       if (target === player && !target.parryRewarded) addParadox(22);
       target.parryRewarded = true;
+      target.parryCd = Math.min(target.parryCd, target.parryT);
       if (attacker && attacker.kind === 'future') {
         attacker.stun = 33;
         attacker.wind = 0;
@@ -1822,6 +1841,10 @@
       sparks(target.x + target.w / 2, target.y + 10, target.face, '#fff3bf');
       hitStop = Math.max(hitStop, 7);
       sfx.parry();
+    }
+    function parriesProjectile(actor, path) {
+      return actor.parryT > 0 && !actor.dashing &&
+        overlap(path, { x: actor.x - 10, y: actor.y - 5, w: actor.w + 20, h: actor.h + 10 });
     }
     function stepArrows() {
       if (!arrows.length) return;
@@ -1848,17 +1871,20 @@
               arrow.x = fromLeft ? mirror.x - arrow.w : mirror.x + mirror.w;
               arrow.vx *= -1;
               arrow.ricochet = true;
+              fromX = arrow.x;
               sparks(mirror.x + 2, arrow.y, Math.sign(arrow.vx), '#bde8ff');
               break;
             }
           }
         }
+        var path = { x: Math.min(fromX, arrow.x), y: arrow.y,
+          w: arrow.w + Math.abs(arrow.x - fromX), h: arrow.h };
         if (!arrow.friendly) {
           for (var i = -1; i < echoes.length; i++) {
             var a = i < 0 ? player : echoes[i];
             if (i >= 0 && loopTick >= a.tape.length) continue;
-            var parries = a.parryT > 0 && overlap(a, arrow);
-            if (parries || (a.slashPhase === 2 && overlap(slashRect(a), arrow))) {
+            var parries = parriesProjectile(a, path);
+            if (parries || (a.slashPhase === 2 && overlap(slashRect(a), path))) {
               arrow.friendly = true;
               arrow.byEcho = i >= 0;
               arrow.vx *= -1.4;
@@ -1867,7 +1893,7 @@
               return true;
             }
           }
-          if (overlap(player, arrow) && !player.dashing) {
+          if (overlap(player, path) && !player.dashing) {
             hurtPlayer('arrow', arrow.x - arrow.vx);
             return false;
           }
@@ -1918,10 +1944,12 @@
             damageEnemy(e, a.face, a.combo === 3 ? 2 : 1, i >= 0);
           }
         }
-        if (i >= 0) {
+        if (i >= 0 && a.blockedSlashId !== a.slashId) {
           if (overlap(r, player)) {
-            if (player.parryT) parryImpact(player, null);
-            else hurtPlayer('echo', a.x + a.w / 2);
+            if (player.parryT) {
+              a.blockedSlashId = a.slashId;
+              parryImpact(player, null);
+            } else hurtPlayer('echo', a.x + a.w / 2);
           } else if (a.nearMissId !== a.slashId && player.invuln === 0 &&
                      r.x - 9 < player.x + player.w && r.x + r.w + 9 > player.x &&
                      r.y - 7 < player.y + player.h && r.y + r.h + 7 > player.y) {
@@ -3365,7 +3393,13 @@
       for (var i = -1; i < echoes.length; i++) {
         var isEcho = i >= 0;
         var a = isEcho ? echoes[i] : player;
-        if (a.parryT > 0) drawArc(a.x + 5, a.y + 10, a.face, 9, '255,227,155', 0.38);
+        if (a.parryT > 0) {
+          ctx.strokeStyle = isEcho ? 'rgba(125,241,255,.68)' : 'rgba(255,227,155,.92)';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.ellipse(a.x + a.w / 2, a.y + a.h / 2, a.w / 2 + 10, a.h / 2 + 5, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
         if (isEcho && burstT > 0) {
           drawArc(a.x + 5, a.y + 10, a.face, burstT > 5 ? 23 : 64, '165,134,255', burstT > 5 ? 0.14 : 0.68);
         }
@@ -3476,6 +3510,8 @@
       ctx.fillRect(238, 25, 66, 4);
       ctx.fillStyle = paradox >= 100 ? '#ffd166' : '#ab8af3';
       ctx.fillRect(238, 25, Math.round(paradox * 0.66), 4);
+      ctx.fillStyle = player.parryT ? '#fff0bc' : player.parryCd ? '#9ba8ca' : '#c9d6ff';
+      ctx.fillText(player.parryT ? 'PARRY ACTIVE' : player.parryCd ? 'PARRY WAIT' : 'PARRY READY', 316, 20);
       if (comboHits > 1) ctx.fillText(comboHits + ' HIT CHAIN', 238, 41);
       if (fight && fight.hp > 0) {
         var bx = 138, by = 53, segment = 16;
