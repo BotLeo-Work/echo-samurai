@@ -723,13 +723,13 @@
         foes: []
       },
       {
-        name: 'Crossing Blades', seconds: 8, loops: 4,
+        name: 'Crossing Blades', seconds: 6, loops: 4,
         objective: 'Dodge cyan arcs. Dash through a lunge.',
         platforms: [[93, 190, 99], [265, 165, 100]],
         foes: [['dasher', 178, 240], ['ronin', 352, 240]]
       },
       {
-        name: 'Arrow Rain', seconds: 8, loops: 4,
+        name: 'Arrow Rain', seconds: 6, loops: 4,
         objective: 'Parry an arrow to send it back.',
         platforms: [[86, 198, 100], [218, 168, 96], [340, 137, 76]],
         foes: [['archer', 377, 137], ['ronin', 256, 240]]
@@ -779,7 +779,7 @@
         foes: [['archer', 380, 117]]
       },
       {
-        name: 'Crossfire', seconds: 9, loops: 4,
+        name: 'Crossfire', seconds: 7, loops: 4,
         objective: 'Parry across the gap or let an echo cover your approach.',
         spawn: [35, 174],
         roofs: [[9, 174, 132], [199, 174, 112], [363, 150, 117]],
@@ -875,14 +875,14 @@
         foes: []
       },
       {
-        name: 'Quench Line', seconds: 8, loops: 4,
+        name: 'Quench Line', seconds: 6, loops: 4,
         objective: 'Use the catwalks to stay clear of the steam.',
         platforms: [[115, 190, 95], [249, 181, 93]],
         vents: [[156, 54, 150, 90, 44], [272, 48, 156, 96, 106]],
         foes: [['dasher', 108, 240], ['ronin', 376, 240]]
       },
       {
-        name: 'Cinder Switch', seconds: 8, loops: 4,
+        name: 'Cinder Switch', seconds: 7, loops: 4,
         objective: 'Leave an echo on the plate, then cross the furnace floor.',
         platforms: [[97, 192, 69], [236, 183, 110]],
         plate: [116, 192, 28],
@@ -901,7 +901,7 @@
         foes: [['archer', 405, 143]]
       },
       {
-        name: 'Banked Coals', seconds: 8, loops: 4,
+        name: 'Banked Coals', seconds: 6, loops: 4,
         objective: 'Parry from the catwalk, then clear the lower archer.',
         platforms: [[108, 188, 82], [227, 185, 83]],
         vents: [[131, 63, 138, 84, 14], [272, 57, 162, 102, 73]],
@@ -931,7 +931,7 @@
         foes: [['archer', 273, 240]]
       },
       {
-        name: 'Mirror Gallery', seconds: 8, loops: 4,
+        name: 'Mirror Gallery', seconds: 6, loops: 4,
         objective: 'Use the ledges to cross two lines of fire.',
         platforms: [[108, 189, 65], [209, 178, 94], [328, 191, 53]],
         mirrors: [[166, 198, 240], [352, 145, 213]],
@@ -957,7 +957,7 @@
         foes: [['archer', 276, 176], ['archer', 406, 144]]
       },
       {
-        name: 'Borrowed Arrow', seconds: 8, loops: 4,
+        name: 'Borrowed Arrow', seconds: 7, loops: 4,
         objective: 'Cross the beam when it goes dark. Watch for arrows from behind.',
         platforms: [[83, 181, 72], [224, 172, 91], [362, 182, 63]],
         mirrors: [[124, 201, 240], [450, 180, 240]],
@@ -1178,6 +1178,7 @@
     var platePressed = false, gateOpen = false, gateAnim = 0;
     var hitStop = 0, shake = 0, redFlash = 0, rewindT = 0, animTick = 0;
     var slashSeq = 0, dieCause = '', barrierHintShown = false, plateHintShown = false;
+    var echoHintShown = false, echoKills = 0, parryCount = 0;
     var paradox = 0, burstT = 0, burstPending = false, comboHits = 0, maxCombo = 0, comboT = 0;
     var bannerText = '', bannerT = 0;
     var particles = [], afterimages = [];
@@ -1204,7 +1205,7 @@
         slashPhase: 0, slashT: 0, combo: 0, comboBuf: 0, slashId: 0,
         prev: 0, runPhase: 0, landT: 0, hurtT: 0, hp: 3, invuln: 0,
         parryT: 0, parryCd: 0, parryBuffer: 0, parryRewarded: false,
-        blockedSlashId: 0, nearMissId: 0, prevSlashPhase: 0,
+        blockedSlashId: 0, nearMissId: 0, prevSlashPhase: 0, echoGrazed: false,
         tape: null
       };
     }
@@ -1790,7 +1791,7 @@
       if (e.hp <= 0) {
         e.alive = false;
         recordDefeat(e);
-        if (byEcho) addParadox(36);
+        if (byEcho) { echoKills++; addParadox(36); }
         petalBurst(e.x + e.w / 2, e.y + e.h / 2, 30);
         hitStop = Math.max(hitStop, 5);
         shake = Math.max(shake, 4);
@@ -1810,6 +1811,31 @@
     }
     function hurtPlayer(cause, fromX) {
       if (player.hp <= 0 || player.invuln > 0 || player.dashing) return;
+      if (cause === 'echo') {
+        var dirEcho = (player.x + player.w / 2) >= fromX ? 1 : -1;
+        if (chapter.theme === 'dojo') {
+          player.invuln = 30;
+          tape.knockback[loopTick] = dirEcho;
+          applyKnockback(player, dirEcho, !!tape.barrierClosed[loopTick]);
+          sparks(player.x + player.w / 2, player.y + 10, dirEcho, '#7df1ff');
+          if (!echoHintShown) {
+            echoHintShown = true;
+            toast('Echoes are safe in Bamboo Dojo. Use them to clear foes.');
+          }
+          return;
+        }
+        if (chapter.theme === 'kyoto' && !player.echoGrazed) {
+          player.echoGrazed = true;
+          player.invuln = 40;
+          tape.knockback[loopTick] = dirEcho;
+          applyKnockback(player, dirEcho, !!tape.barrierClosed[loopTick]);
+          shake = Math.max(shake, 3);
+          sparks(player.x + player.w / 2, player.y + 10, dirEcho, '#7df1ff');
+          sfx.parry();
+          toast('Echo graze! Next hit this loop deals damage.');
+          return;
+        }
+      }
       var guard = cause === 'arrow' ? items[1] : (cause === 'laser' || cause === 'vent') ? items[0] : null;
       if (guard && itemCharges[guard.id]) {
         itemCharges[guard.id] = false;
@@ -1837,7 +1863,7 @@
 
     /* ---------------- combat + world checks ---------------- */
     function parryImpact(target, attacker) {
-      if (target === player && !target.parryRewarded) addParadox(22);
+      if (target === player && !target.parryRewarded) { parryCount++; addParadox(22); }
       target.parryRewarded = true;
       target.parryCd = Math.min(target.parryCd, target.parryT);
       if (attacker && attacker.kind === 'future') {
@@ -2262,6 +2288,7 @@
       defeatedThisAttempt.clear();
       itemCharges = Object.assign({}, progress.owned);
       echoes = []; loopNum = 1; totalTicks = 0; damageTaken = 0; slashSeq = 0;
+      echoKills = 0; parryCount = 0; echoHintShown = false;
       paradox = 0; comboHits = 0; maxCombo = 0; comboT = 0;
       barrierHintShown = false; plateHintShown = false; dieCause = '';
       redFlash = 0; shake = 0; particles = [];
@@ -2338,11 +2365,14 @@
       state = 'win';
       sfx.win();
       petalBurst(player.x + 5, player.y, 40);
-      // Plate rooms are designed around setting up one echo.
-      var parLoops = PLATE || fight ? 2 : 1;
+      // Plate, boss, and multi-foe rooms are designed around choreographing echoes.
+      var multiFoe = level.foes.length >= 2;
+      var parLoops = PLATE || fight || multiFoe ? 2 : 1;
+      var baseScore = multiFoe ? 88 : 100;
       var parTime = (parLoops - 1) * LOOP_TICKS + Math.round(LOOP_TICKS * 0.8);
-      var score = 100 - Math.max(0, loopNum - parLoops) * 15 - damageTaken * 10 -
-        Math.max(0, Math.floor((totalTicks - parTime) / 45)) + Math.min(maxCombo, 4) * 2;
+      var echoBonus = Math.min(echoKills, 2) * 8 + Math.min(parryCount, 2) * 4;
+      var score = baseScore - Math.max(0, loopNum - parLoops) * 15 - damageTaken * 10 -
+        Math.max(0, Math.floor((totalTicks - parTime) / 45)) + Math.min(maxCombo, 4) * 2 + echoBonus;
       var rank = score >= 96 ? 'S' : score >= 84 ? 'A' : score >= 68 ? 'B' : score >= 50 ? 'C' : 'D';
       var clearCoins = saveRank(rank);
       var item = items.find(function (entry) { return entry.unlock === currentLevel; });
@@ -2351,9 +2381,12 @@
       document.getElementById('winTitle').textContent = currentLevel === campaign.length - 1
         ? 'CITADEL CLEARED' : fight ? 'THE LOOP IS BROKEN' : 'THE GATE IS YOURS';
       document.getElementById('winRank').textContent = rank;
+      var extraStats = '';
+      if (echoKills > 0) extraStats += ' · ' + echoKills + (echoKills === 1 ? ' echo kill' : ' echo kills');
+      if (parryCount > 0) extraStats += ' · ' + parryCount + (parryCount === 1 ? ' parry' : ' parries');
       document.getElementById('winStats').textContent =
         level.name + ' · ' + fmtTime(totalTicks) + ' · ' + loopNum + '/' + level.loops +
-        ' loops · ' + damageTaken + ' hits taken · ' + maxCombo + ' best chain';
+        ' loops · ' + damageTaken + ' hits taken · ' + maxCombo + ' best chain' + extraStats;
       var next = currentLevel + 1;
       var nextChapter = chapters.find(function (entry) { return entry.first === next; });
       document.getElementById('btnNext').textContent = nextChapter ? nextChapter.enter
