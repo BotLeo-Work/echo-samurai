@@ -1183,13 +1183,15 @@
     var bannerText = '', bannerT = 0;
     var particles = [], afterimages = [];
 
-    // Movement is fixed-step. Record only world outcomes that cannot be reconstructed
-    // from inputs: the original barrier state and the knockback impulse (if any).
+    // Movement is fixed-step. Record outcomes that depend on the original world
+    // so changes in the next loop cannot alter the echo’s inputs or attack choices.
     function makeTape() {
       return {
         input: new Uint8Array(LOOP_TICKS),
         barrierClosed: new Uint8Array(LOOP_TICKS),
         knockback: new Int8Array(LOOP_TICKS),
+        parryCooldown: new Uint8Array(LOOP_TICKS),
+        ninjaThrows: new Uint8Array(LOOP_TICKS),
         strikes: [],
         length: 0
       };
@@ -1202,7 +1204,7 @@
         airJump: chapter.theme !== 'dojo', wallSlide: 0, wallKick: 0, kickDir: 0,
         laserContact: null,
         dashT: 0, dashDir: 1, dashCd: 0, airDash: true, dashing: false,
-        slashPhase: 0, slashT: 0, combo: 0, comboBuf: 0, slashId: 0,
+        slashPhase: 0, slashT: 0, combo: 0, comboBuf: 0, slashId: 0, ninjaThrows: false,
         prev: 0, runPhase: 0, landT: 0, hurtT: 0, hp: 3, invuln: 0,
         parryT: 0, parryCd: 0, parryBuffer: 0, parryRewarded: false,
         blockedSlashId: 0, nearMissId: 0, prevSlashPhase: 0, echoGrazed: false,
@@ -1940,7 +1942,7 @@
             var a = i < 0 ? player : echoes[i];
             if (i >= 0 && loopTick >= a.tape.length) continue;
             var parries = parriesProjectile(a, path);
-            if (parries || (a.slashPhase === 2 && overlap(slashRect(a), path))) {
+            if (parries || (a.slashPhase === 2 && !a.ninjaThrows && overlap(slashRect(a), path))) {
               arrow.friendly = true;
               arrow.byEcho = i >= 0;
               arrow.vx *= -1.4;
@@ -2005,28 +2007,26 @@
         if (a.slashPhase !== 2) continue;
         if (a.fighterId === 'ninja') {
           var kr = kunaiRect(a);
-          var hitClose = false;
+          if (a.prevSlashPhase !== 2) {
+            if (i < 0) {
+              a.ninjaThrows = !enemies.some(function (enemy) { return enemy.alive && overlap(kr, enemy); });
+              tape.ninjaThrows[loopTick] = Number(a.ninjaThrows);
+              tape.strikes.push({ tick: loopTick, x: a.x + a.w / 2, y: a.y + 10,
+                face: a.face, projectile: a.ninjaThrows, reach: kr.w, rect: kr });
+            } else {
+              a.ninjaThrows = a.tape.ninjaThrows[loopTick] === 1;
+            }
+            if (a.ninjaThrows) throwShuriken(a, i >= 0);
+          }
+          if (a.ninjaThrows) continue;
           for (var k = 0; k < enemies.length; k++) {
             var ke = enemies[k];
-            if (ke.alive && overlap(kr, ke)) {
-              hitClose = true;
-              if (!ke.hitBy.has(a.slashId)) {
-                ke.hitBy.add(a.slashId);
-                damageEnemy(ke, a.face, 1, i >= 0);
-              }
+            if (ke.alive && overlap(kr, ke) && !ke.hitBy.has(a.slashId)) {
+              ke.hitBy.add(a.slashId);
+              damageEnemy(ke, a.face, 1, i >= 0);
             }
           }
-          if (a.prevSlashPhase !== 2) {
-            if (!hitClose) {
-              throwShuriken(a, i >= 0);
-              if (i < 0) tape.strikes.push({ tick: loopTick, x: a.x + a.w / 2,
-                y: a.y + 10, face: a.face, projectile: true });
-            } else if (i < 0) {
-              tape.strikes.push({ tick: loopTick, x: a.x + a.w / 2,
-                y: a.y + 10, face: a.face, reach: kr.w, rect: kr });
-            }
-          }
-          if (i >= 0 && hitClose && a.blockedSlashId !== a.slashId && overlap(kr, player)) {
+          if (i >= 0 && a.blockedSlashId !== a.slashId && overlap(kr, player)) {
             if (player.parryT) {
               a.blockedSlashId = a.slashId;
               parryImpact(player, null);
@@ -2467,9 +2467,12 @@
       stepFutureEchoes();
       combat();
       checkHazardContact();
+      tape.parryCooldown[loopTick] = player.parryCd;
       for (var j = 0; j < echoes.length; j++) {
         var past = echoes[j].tape;
-        if (loopTick < past.length && past.knockback[loopTick]) {
+        if (loopTick >= past.length) continue;
+        echoes[j].parryCd = past.parryCooldown[loopTick];
+        if (past.knockback[loopTick]) {
           applyKnockback(echoes[j], past.knockback[loopTick], !!past.barrierClosed[loopTick]);
         }
       }
@@ -3535,7 +3538,7 @@
         if (isEcho && burstT > 0) {
           drawArc(a.x + 5, a.y + 10, a.face, burstT > 5 ? 23 : 64, '165,134,255', burstT > 5 ? 0.14 : 0.68);
         }
-        if (a.slashPhase !== 2 || isEcho && loopTick > a.tape.length) continue;
+        if (a.slashPhase !== 2 || a.ninjaThrows || isEcho && loopTick > a.tape.length) continue;
         drawArc(a.x + 5, a.y + 10, a.face, a.fighterId === 'ninja' ? 20 : slashReach(a),
           isEcho ? '46,230,255' : '255,94,168', isEcho ? 0.4 : 0.34);
       }
