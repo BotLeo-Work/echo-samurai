@@ -723,10 +723,9 @@
         foes: []
       },
       {
-        name: 'Crossing Blades', seconds: 6, loops: 4,
-        objective: 'Dodge cyan arcs. Dash through a lunge.',
-        platforms: [[93, 190, 99], [265, 165, 100]],
-        foes: [['dasher', 178, 240], ['ronin', 352, 240]]
+        name: 'Bound by Shadow', seconds: 10, loops: 4, linkedPair: true,
+        objective: 'Defeat the linked guard and mage within 3 seconds.',
+        foes: [['ronin', 170, 240], ['necromancer', 330, 240]]
       },
       {
         name: 'Arrow Rain', seconds: 6, loops: 4,
@@ -1226,6 +1225,8 @@
       });
     }
     var FUTURE_HP = 12, FUTURE_DELAY = 180, REPLAY_TICKS = 60;
+    var LINK_WINDOW = 180, BOSS_WARNING = 60, BOSS_LAND = 90, BOSS_RECOVERY_END = 210;
+    var linkedDeadline = null;
 
     function makeFight() {
       return { hp: FUTURE_HP, phase: 1, history: new Uint8Array(level.loops * LOOP_TICKS),
@@ -1257,6 +1258,7 @@
       player.invuln = 18;
       for (var i = 0; i < echoes.length; i++) resetActor(echoes[i]);
       enemies = makeEnemies();
+      linkedDeadline = null;
       if (fight) {
         fight.clones.length = 0;
         if (fight.hp > 0) enemies.push(makeFutureBoss());
@@ -1607,7 +1609,7 @@
       if (e.flash > 0) e.flash--;
       if (e.cd > 0) e.cd--;
       var tgt, dx;
-      if (e.kind === 'archer') {
+      if (e.kind === 'archer' || e.kind === 'necromancer') {
         if (e.state === 'stagger') { if (--e.t <= 0) e.state = 'guard'; }
         else if (e.state === 'tele') {
           if (--e.t <= 0) {
@@ -1692,6 +1694,23 @@
     }
     function stepFutureBoss(boss) {
       if (boss.flash > 0) boss.flash--;
+      if (loopTick >= BOSS_WARNING && loopTick < BOSS_RECOVERY_END) {
+        boss.replay = null;
+        boss.wind = 0;
+        boss.slashPhase = 0;
+        boss.parryT = 0;
+        boss.dashT = 0;
+        boss.dashing = false;
+        boss.vx = 0;
+        boss.vy = 0;
+        if (loopTick >= BOSS_LAND) {
+          boss.x = 260;
+          boss.y = FLOOR_Y - boss.h;
+          boss.grounded = true;
+          boss.stun = 0;
+        }
+        return;
+      }
       if (boss.cooldown > 0) boss.cooldown--;
       if (totalTicks >= fight.nextReplay && !boss.stun && !boss.wind) {
         boss.replay = makeFightReplay();
@@ -1724,6 +1743,7 @@
     }
     function stepFutureEchoes() {
       if (!fight || fight.hp <= 0) return;
+      if (loopTick >= BOSS_WARNING && loopTick < BOSS_RECOVERY_END) return;
       if (totalTicks >= fight.nextEcho) {
         var side = fight.cloneSide;
         fight.cloneSide *= -1;
@@ -1792,6 +1812,27 @@
       sparks(e.x + e.w / 2, e.y + 10, face);
       if (e.hp <= 0) {
         e.alive = false;
+        if (level.linkedPair) {
+          e.downed = true;
+          e.downedByEcho = byEcho;
+          var partner = enemies.find(function (other) { return other !== e && other.downed; });
+          if (!partner) {
+            linkedDeadline = loopTick + LINK_WINDOW;
+            sfx.hit();
+            return;
+          }
+          linkedDeadline = null;
+          [partner, e].forEach(function (member) {
+            member.downed = false;
+            var newDefeat = !defeatedThisAttempt.has(member.slot);
+            recordDefeat(member);
+            if (newDefeat && member.downedByEcho) { echoKills++; addParadox(36); }
+          });
+          gateOpen = true;
+          banner('LINK BROKEN');
+          sfx.gate();
+          return;
+        }
         recordDefeat(e);
         if (byEcho) { echoKills++; addParadox(36); }
         petalBurst(e.x + e.w / 2, e.y + e.h / 2, 30);
@@ -2475,6 +2516,22 @@
         if (enemies[n].alive) stepEnemy(enemies[n]);
       stepFutureEchoes();
       combat();
+      if (level.linkedPair && linkedDeadline !== null && loopTick >= linkedDeadline) {
+        var downed = enemies.find(function (enemy) { return enemy.downed; });
+        if (downed) {
+          downed.downed = false;
+          downed.alive = true;
+          downed.hp = 1;
+          downed.state = 'stagger';
+          downed.t = 25;
+          downed.cd = 45;
+          downed.vy = 0;
+          downed.kx = 0;
+          downed.hitBy = new Set();
+          toast('The binding restores the fallen foe!');
+        }
+        linkedDeadline = null;
+      }
       checkHazardContact();
       tape.parryCooldown[loopTick] = player.parryCd;
       for (var j = 0; j < echoes.length; j++) {
@@ -3376,11 +3433,17 @@
         return;
       }
       var cx = Math.round(e.x + e.w / 2), feet = Math.round(e.y + e.h);
-      var archer = e.kind === 'archer';
-      var pal = e.flash > 0 ? PAL_WHITE : archer ? PAL_ARCHER : e.kind === 'ronin' ? PAL_RONIN : PAL_DASHER;
+      var archer = e.kind === 'archer' || e.kind === 'necromancer';
+      var pal = e.flash > 0 ? PAL_WHITE : e.kind === 'necromancer' ? PAL_DASHER : archer ? PAL_ARCHER : e.kind === 'ronin' ? PAL_RONIN : PAL_DASHER;
       ctx.save();
       ctx.fillStyle = 'rgba(4,6,20,.4)';
       ctx.beginPath(); ctx.ellipse(cx, feet + 2, 9, 2.5, 0, 0, 6.29); ctx.fill();
+      if (e.kind === 'necromancer') {
+        ctx.fillStyle = '#e3bbff';
+        ctx.font = 'bold 8px "Courier New", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText('MAGE', cx, e.y - 7);
+      }
       ctx.translate(cx, feet);
       ctx.scale(e.face, 1);
       var crouch = (e.kind === 'dasher' && (e.state === 'tele' || e.state === 'patrol')) ? 3 : 0;
@@ -3641,6 +3704,11 @@
       ctx.textAlign = 'left';
       ctx.fillStyle = '#c9d6ff';
       ctx.fillText('FOES', 10, 48);
+      if (fight && loopTick >= BOSS_WARNING && loopTick < BOSS_RECOVERY_END) {
+        ctx.fillStyle = '#ffcf79';
+        ctx.fillText(loopTick < BOSS_LAND ? 'LANDING MARK' : 'OPENING', 238, 34);
+        ctx.fillStyle = '#c9d6ff';
+      }
       if (chapter.theme !== 'dojo') {
         ctx.fillStyle = player.airJump ? '#c8e4ff' : '#7780a5';
         ctx.fillText('AIR JUMP', 111, 34);
@@ -3749,6 +3817,30 @@
       for (var n = 0; n < enemies.length; n++)
         if (enemies[n].alive) drawEnemy(enemies[n]);
 
+      if (level.linkedPair) {
+        var first = enemies[0], second = enemies[1];
+        ctx.strokeStyle = linkedDeadline === null ? 'rgba(196,135,255,.6)' : '#ffd166';
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(first.x + 6, first.y + 3);
+        ctx.lineTo(second.x + 6, second.y + 3);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        enemies.forEach(function (enemy) {
+          if (!enemy.downed) return;
+          ctx.fillStyle = '#d4a0ff';
+          ctx.fillRect(enemy.x - 2, enemy.y + enemy.h - 4, 16, 4);
+          ctx.textAlign = 'center';
+          ctx.font = 'bold 10px "Courier New", monospace';
+          ctx.fillText(Math.max(0, Math.ceil((linkedDeadline - loopTick) / 60)) + 's',
+            enemy.x + 6, enemy.y - 8);
+        });
+      }
+      if (fight && loopTick >= BOSS_WARNING && loopTick < BOSS_LAND) {
+        ctx.strokeStyle = '#ffcf79';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(254, FLOOR_Y - 5, 26, 5);
+      }
       drawArrows();
       if (state !== 'over') {
         var blink = player.invuln > 0 && player.dashT <= 0 &&
