@@ -710,10 +710,10 @@
     // Platforms are [left, surface Y, width]. Enemy entries are [type, left, surface Y].
     var dojo = [
       {
-        name: 'First Draw', seconds: 10, loops: 3,
-        objective: 'Defeat the ronin. Reach the gate.',
-        platforms: [[104, 196, 76], [240, 176, 88]],
-        foes: [['ronin', 230, 240]]
+        name: 'First Echo', seconds: 5, loops: 4, echoTutorial: true,
+        objective: 'Walk right to the amber switch.',
+        plate: [105, 240, 64],
+        foes: []
       },
       {
         name: 'Hold Still', seconds: 8, loops: 4,
@@ -1270,7 +1270,7 @@
       barrierAlpha = PLATE ? 1 : 0;
       platePressed = !PLATE;
       gateOpen = enemies.length === 0;
-      gateAnim = gateOpen ? 1 : 0;
+      gateAnim = gateOpen && !level.echoTutorial ? 1 : 0;
       hitStop = 0; burstT = 0; burstPending = false; afterimages = [];
       pendingParry = false;
     }
@@ -2099,7 +2099,8 @@
       if (!PLATE) return;
       var was = platePressed;
       platePressed = false;
-      for (var i = -1; i < echoes.length; i++) {
+      // Prefer an echo when both actors are on the switch so the tutorial acknowledges it.
+      for (var i = echoes.length - 1; i >= -1; i--) {
         var a = i < 0 ? player : echoes[i];
         var feet = a.y + a.h;
         if (a.grounded && (!PLATE.deck || a.support === PLATE.deck) && a.x + a.w > PLATE.x + 2 && a.x < PLATE.x + PLATE.w - 2 &&
@@ -2108,9 +2109,17 @@
           break;
         }
       }
+      if (level.echoTutorial && state === 'playing') {
+        var objective = document.getElementById('levelObjective');
+        var message = platePressed
+          ? i >= 0 ? 'Echo on switch. Run through the gate!'
+            : 'Stay on the switch until time rewinds.'
+          : 'Walk right to the amber switch.';
+        if (objective.textContent !== message) objective.textContent = message;
+      }
       if (platePressed && !was && state === 'playing') {
         sfx.plate();
-        if (!plateHintShown) {
+        if (!level.echoTutorial && !plateHintShown) {
           plateHintShown = true;
           toast('Plate held. Stay here until the rewind.');
         }
@@ -2430,7 +2439,7 @@
             if (currentLevel === 1)
               document.getElementById('levelObjective').textContent =
                 'Let your echo hold the amber plate, then run through the open barrier to the gate.';
-            else toast(PLATE ? 'Your echo repeats its route. Cross when the barrier drops.'
+            else if (!level.echoTutorial) toast(PLATE ? 'Your echo repeats its route. Cross when the barrier drops.'
               : player.fighterId === 'ninja'
                 ? 'Your echo repeats every throw. Watch for cyan shuriken.'
                 : 'Your echo repeats every slash. Use its attacks and watch for cyan arcs.');
@@ -2477,7 +2486,8 @@
         }
       }
       computePlate();
-      if (gateOpen && gateAnim < 1) gateAnim = Math.min(1, gateAnim + 0.04);
+      var exitOpen = gateOpen && (!level.echoTutorial || platePressed);
+      gateAnim = exitOpen ? Math.min(1, gateAnim + 0.04) : Math.max(0, gateAnim - 0.1);
       if (player.invuln > 0) player.invuln--;
 
       loopTick++;
@@ -3191,7 +3201,7 @@
       ctx.fillStyle = '#35419e';
       ctx.fillRect(gx + 4 - slide, gy + 10, 13, 3);
       ctx.fillRect(gx + GATE.w - 17 + slide, gy + 10, 13, 3);
-      if (!gateOpen) {
+      if (!gateOpen || level.echoTutorial && !platePressed) {
         ctx.fillStyle = '#f5ead2';
         ctx.fillRect(gx + GATE.w / 2 - 4, gy + 22, 8, 16);
         ctx.fillStyle = '#c73e54';
@@ -3646,7 +3656,7 @@
       ctx.fillStyle = paradox >= 100 ? '#ffd166' : '#ab8af3';
       ctx.fillRect(238, 25, Math.round(paradox * 0.66), 4);
       ctx.fillStyle = player.parryT ? '#fff0bc' : player.parryCd ? '#9ba8ca' : '#c9d6ff';
-      ctx.fillText(player.parryT ? 'PARRY ACTIVE' : player.parryCd ? 'PARRY WAIT' : 'PARRY READY', 316, 20);
+      ctx.fillText(player.parryT ? 'PARRY ACTIVE' : player.parryCd ? 'PARRY WAIT' : 'PARRY READY', 10, 61);
       if (comboHits > 1) ctx.fillText(comboHits + ' HIT CHAIN', 238, 41);
       if (fight && fight.hp > 0) {
         var bx = 138, by = 53, segment = 16;
